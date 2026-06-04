@@ -278,6 +278,37 @@ main{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:2rem 1re
 ::-webkit-scrollbar-track{background:var(--bg2)}
 ::-webkit-scrollbar-thumb{background:rgba(0,212,255,0.2);border-radius:3px}
 
+@media(max-width:600px){
+  header{padding:1.2rem 1rem 1rem;}
+  .header-title{font-size:2.5rem;}
+  .stats-row{grid-template-columns:1fr 1fr;gap:0.6rem;}
+  .stat-card{padding:0.75rem;}
+  .stat-val{font-size:1.6rem;}
+  nav button{padding:0.75rem 0.8rem;font-size:0.7rem;}
+  .period-bar{gap:0.35rem;}
+  .period-btn{padding:0.38rem 0.7rem;font-size:0.7rem;}
+  .tabla th,.tabla td{padding:0.6rem 0.5rem;font-size:0.78rem;}
+  .tabla th:nth-child(4),.tabla td:nth-child(4){display:none;}
+  .asesor-name{font-size:0.8rem;}
+  .avatar{width:28px;height:28px;font-size:0.65rem;}
+  .ventas-val{font-size:1.1rem;}
+  .podium{gap:0.5rem;}
+  .podium-slot:nth-child(1) .podium-avatar{width:54px;height:54px;font-size:0.8rem;}
+  .podium-slot:nth-child(2) .podium-avatar{width:44px;height:44px;font-size:0.72rem;}
+  .podium-slot:nth-child(3) .podium-avatar{width:38px;height:38px;font-size:0.65rem;}
+  .podium-name{font-size:0.68rem;}
+  .podium-ventas{font-size:1.1rem;}
+  .form-grid{grid-template-columns:1fr;}
+  .form-row[style*="grid-column"]{grid-column:1;}
+  .history-item{flex-wrap:wrap;gap:0.4rem;}
+  .burst-content{padding:1.5rem 1.5rem;}
+  .burst-title{font-size:2rem;}
+  .burst-amount{font-size:3rem;}
+  main{padding:1.5rem 0.75rem;}
+  .sec-title{font-size:1.4rem;}
+  .admin-form{padding:1rem;}
+}
+
 /* ── PERIOD FILTER ── */
 .period-bar{display:flex;gap:0.5rem;margin-bottom:1.5rem;flex-wrap:wrap;}
 .period-btn{background:rgba(0,212,255,0.05);border:1px solid var(--border);
@@ -410,7 +441,25 @@ main{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:2rem 1re
   </div>
 
   <div class="admin-form">
+    <h3>✏️ Editar ventas totales</h3>
+    <div class="form-grid">
+      <div class="form-row">
+        <label>Asesor</label>
+        <select id="sel-edit-asesor" onchange="loadEditVentas()">
+          <option value="">— Seleccioná —</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label>Ventas totales (nuevo valor)</label>
+        <input type="number" id="inp-edit-ventas" min="0" max="9999" placeholder="Ej: 15">
+      </div>
+    </div>
+    <button class="btn-primary" onclick="editarVentas()">💾 Guardar cambio</button>
+  </div>
+
+  <div class="admin-form">
     <h3>🔄 Resetear asesor</h3>
+    <p style="font-size:0.78rem;color:var(--muted);margin-bottom:0.75rem">Borra las ventas totales Y el historial completo de ese asesor en todos los períodos.</p>
     <div class="form-grid">
       <div class="form-row">
         <label>Asesor</label>
@@ -419,7 +468,7 @@ main{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:2rem 1re
         </select>
       </div>
     </div>
-    <button class="btn-primary" style="background:rgba(255,68,102,0.3);color:var(--red);border:1px solid rgba(255,68,102,0.4)" onclick="resetAsesor()">🗑 Resetear Ventas</button>
+    <button class="btn-primary" style="background:rgba(255,68,102,0.3);color:var(--red);border:1px solid rgba(255,68,102,0.4)" onclick="resetAsesor()">🗑 Resetear todo</button>
   </div>
 </div>
 
@@ -551,7 +600,7 @@ db.ref('liga2026').on('value', snap => {
         return { name, ventas: saved.ventas || 0, lastSale: saved.lastSale || null };
       });
     }
-    state.history = data.history ? Object.values(data.history).sort((a,b)=>b.ts-a.ts) : [];
+    state.history = data.history ? Object.entries(data.history).map(([k,v])=>({...v, fbKey:k})).sort((a,b)=>b.ts-a.ts) : [];
     state.recentBursts = data.recentBursts ? (Array.isArray(data.recentBursts) ? data.recentBursts : Object.values(data.recentBursts)) : [];
   }
   renderAll();
@@ -676,11 +725,48 @@ function spawnConfetti() {
 function resetAsesor() {
   const name = document.getElementById('sel-reset-asesor').value;
   if (!name) { alert('Seleccioná un asesor'); return; }
-  if (!confirm(`¿Resetear ventas de ${name}?`)) return;
+  if (!confirm(`¿Resetear TODAS las ventas e historial de ${name}?\nEsto borrará sus datos en todos los períodos.`)) return;
+  
+  // Reset total ventas
   const idx = state.asesores.findIndex(a => a.name === name);
-  state.asesores[idx].ventas = 0;
-  state.asesores[idx].lastSale = null;
+  if (idx >= 0) { state.asesores[idx].ventas = 0; state.asesores[idx].lastSale = null; }
   saveToFirebase();
+
+  // Delete all history entries for this asesor from Firebase
+  db.ref('liga2026/history').once('value', snap => {
+    const data = snap.val();
+    if (!data) return;
+    const updates = {};
+    Object.entries(data).forEach(([key, val]) => {
+      if (val.name === name) updates['liga2026/history/' + key] = null;
+    });
+    if (Object.keys(updates).length) db.ref().update(updates);
+  });
+}
+
+// ===== EDIT VENTAS =====
+function loadEditVentas() {
+  const name = document.getElementById('sel-edit-asesor').value;
+  if (!name) return;
+  const ventasMap = getVentasByPeriod('total');
+  const current = ventasMap[name] ? ventasMap[name].ventas : 0;
+  document.getElementById('inp-edit-ventas').value = current;
+}
+
+function editarVentas() {
+  const name = document.getElementById('sel-edit-asesor').value;
+  const newVal = parseInt(document.getElementById('inp-edit-ventas').value);
+  if (!name) { alert('Seleccioná un asesor'); return; }
+  if (isNaN(newVal) || newVal < 0) { alert('Ingresá un número válido'); return; }
+  if (!confirm(`¿Cambiar ventas de ${name} a ${newVal}?`)) return;
+
+  const idx = state.asesores.findIndex(a => a.name === name);
+  if (idx >= 0) {
+    state.asesores[idx].ventas = newVal;
+    if (newVal === 0) state.asesores[idx].lastSale = null;
+  }
+  saveToFirebase();
+  alert('✅ Ventas actualizadas');
 }
 
 // ===== RENDER =====
@@ -808,16 +894,30 @@ function renderHistorial() {
 }
 
 function renderAdmin() {
-  const sel = document.getElementById('sel-asesor');
-  const selReset = document.getElementById('sel-reset-asesor');
-  if (!sel.options.length || sel.options.length === 1) {
-    ASESORES.forEach(name => {
-      [sel, selReset].forEach(s => {
+  const selIds = ['sel-asesor','sel-reset-asesor','sel-edit-asesor'];
+  selIds.forEach(id => {
+    const sel = document.getElementById(id);
+    if (sel && sel.options.length <= 1) {
+      ASESORES.forEach(name => {
         const opt = document.createElement('option');
         opt.value = name; opt.textContent = name;
-        s.appendChild(opt);
+        sel.appendChild(opt);
       });
-    });
+    }
+  });
+}
+
+// ===== DELETE HISTORY ENTRY =====
+function deleteHistEntry(fbKey, name, amount) {
+  if (!confirm(`¿Eliminar esta entrada de ${name} (+${amount} ventas)?`)) return;
+  if (!fbKey) { alert('No se puede identificar esta entrada'); return; }
+  // Remove from Firebase history
+  db.ref('liga2026/history/' + fbKey).remove();
+  // Also subtract from total ventas
+  const idx = state.asesores.findIndex(a => a.name === name);
+  if (idx >= 0 && state.asesores[idx].ventas >= amount) {
+    state.asesores[idx].ventas -= amount;
+    saveToFirebase();
   }
 }
 
