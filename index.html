@@ -277,6 +277,19 @@ main{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:2rem 1re
 ::-webkit-scrollbar{width:5px}
 ::-webkit-scrollbar-track{background:var(--bg2)}
 ::-webkit-scrollbar-thumb{background:rgba(0,212,255,0.2);border-radius:3px}
+
+/* ── PERIOD FILTER ── */
+.period-bar{display:flex;gap:0.5rem;margin-bottom:1.5rem;flex-wrap:wrap;}
+.period-btn{background:rgba(0,212,255,0.05);border:1px solid var(--border);
+  color:var(--muted);padding:0.45rem 1.1rem;border-radius:50px;
+  cursor:pointer;font-family:'Outfit',sans-serif;font-size:0.78rem;
+  font-weight:500;letter-spacing:1px;text-transform:uppercase;
+  transition:all 0.2s;}
+.period-btn:hover{border-color:var(--accent);color:var(--accent);}
+.period-btn.active{background:rgba(0,212,255,0.12);border-color:var(--accent);
+  color:var(--accent);box-shadow:0 0 12px rgba(0,212,255,0.15);}
+.period-label{font-size:0.7rem;color:var(--muted);letter-spacing:1px;
+  padding:0.45rem 0;display:flex;align-items:center;}
 </style>
 </head>
 <body>
@@ -296,11 +309,13 @@ main{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:2rem 1re
 <!-- SALE BURST -->
 <div id="sale-burst">
   <div class="burst-content">
+    <div id="burst-replay-badge" style="display:none;font-size:0.65rem;letter-spacing:3px;color:rgba(0,212,255,0.6);margin-bottom:0.5rem;text-transform:uppercase">▶ REPLAY · ÚLTIMAS VENTAS</div>
     <span class="burst-emoji" id="burst-emoji">🎯</span>
     <div class="burst-name" id="burst-name">—</div>
-    <div class="burst-msg">NUEVA VENTA REGISTRADA</div>
+    <div class="burst-msg" id="burst-msg">NUEVA VENTA REGISTRADA</div>
     <div class="burst-amount" id="burst-amount">0</div>
     <div class="burst-unit">VENTAS TOTALES</div>
+    <div id="burst-counter" style="margin-top:0.75rem;display:flex;gap:6px;justify-content:center"></div>
   </div>
 </div>
 
@@ -342,6 +357,13 @@ main{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:2rem 1re
   </div>
   <div class="podium" id="podium-container"></div>
   <div class="sec-title">📊 Tabla de Posiciones</div>
+  <div class="period-bar">
+    <span class="period-label">Ver:</span>
+    <button class="period-btn active" onclick="setPeriod('total')" id="btn-total">🏆 Total</button>
+    <button class="period-btn" onclick="setPeriod('month')" id="btn-month">📅 Este mes</button>
+    <button class="period-btn" onclick="setPeriod('week')" id="btn-week">📆 Esta semana</button>
+    <button class="period-btn" onclick="setPeriod('day')" id="btn-day">⚡ Hoy</button>
+  </div>
   <div class="tabla-wrap">
     <table class="tabla">
       <thead><tr>
@@ -431,6 +453,52 @@ let state = {
   history: []
 };
 let prevRanks = {}; // name -> rank before update
+let currentPeriod = 'total'; // 'total' | 'month' | 'week' | 'day'
+
+function setPeriod(p) {
+  currentPeriod = p;
+  document.querySelectorAll('.period-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('btn-' + p).classList.add('active');
+  renderRanking();
+}
+
+// Get timestamp boundaries for period filtering
+function getPeriodStart(period) {
+  const now = new Date();
+  if (period === 'day') {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  }
+  if (period === 'week') {
+    const day = now.getDay(); // 0=Sun
+    const diff = day === 0 ? 6 : day - 1; // start on Monday
+    const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diff);
+    return mon.getTime();
+  }
+  if (period === 'month') {
+    return new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  }
+  return 0; // total = beginning of time
+}
+
+// Calculate ventas per asesor for a given period from history
+function getVentasByPeriod(period) {
+  if (period === 'total') {
+    // Use stored ventas totals directly
+    const map = {};
+    state.asesores.forEach(a => { map[a.name] = { ventas: a.ventas, lastSale: a.lastSale }; });
+    return map;
+  }
+  const start = getPeriodStart(period);
+  const map = {};
+  ASESORES.forEach(name => { map[name] = { ventas: 0, lastSale: null }; });
+  (state.history || []).filter(h => h.ts >= start).forEach(h => {
+    if (map[h.name] !== undefined) {
+      map[h.name].ventas += (h.amount || 0);
+      if (!map[h.name].lastSale) map[h.name].lastSale = h.date;
+    }
+  });
+  return map;
+}
 
 // ===== ADMIN =====
 const PASS = 'quest2026';
@@ -473,6 +541,7 @@ function updateAdminUI() {
 }
 
 // ===== FIREBASE SYNC =====
+let _firstLoad = true;
 db.ref('liga2026').on('value', snap => {
   const data = snap.val();
   if (data) {
@@ -483,8 +552,23 @@ db.ref('liga2026').on('value', snap => {
       });
     }
     state.history = data.history ? Object.values(data.history).sort((a,b)=>b.ts-a.ts) : [];
+    state.recentBursts = data.recentBursts ? (Array.isArray(data.recentBursts) ? data.recentBursts : Object.values(data.recentBursts)) : [];
   }
   renderAll();
+
+  // On first load: replay last 3 bursts after splash
+  if (_firstLoad && state.recentBursts && state.recentBursts.length > 0) {
+    _firstLoad = false;
+    const bursts = state.recentBursts.slice(0, 3);
+    const splashTime = 5200; // after splash ends
+    bursts.forEach((b, i) => {
+      setTimeout(() => {
+        showSaleBurst(b.name, b.total, b.amount, true, i, bursts.length, b.emoji);
+      }, splashTime + i * 3200);
+    });
+  } else {
+    _firstLoad = false;
+  }
 });
 
 function saveToFirebase() {
@@ -519,24 +603,51 @@ function registrarVenta() {
   db.ref('liga2026/history').push(histEntry);
   saveToFirebase();
 
+  // Save to recentBursts (last 3 for replay on load)
+  const burstEntry = { name, amount, total: state.asesores[idx].ventas, ts: Date.now(),
+    emoji: EMOJIS[Math.floor(Math.random()*EMOJIS.length)] };
+  state.recentBursts = state.recentBursts || [];
+  state.recentBursts.unshift(burstEntry);
+  state.recentBursts = state.recentBursts.slice(0, 3);
+  db.ref('liga2026/recentBursts').set(state.recentBursts);
+
   document.getElementById('inp-ventas').value = '';
   document.getElementById('inp-nota').value = '';
 
-  showSaleBurst(name, state.asesores[idx].ventas, amount);
+  showSaleBurst(name, state.asesores[idx].ventas, amount, false);
 }
 
 // ===== BURST ANIMATION =====
 const EMOJIS = ['🎯','🔥','💥','⚡','🚀','💰','🏆','🎉','👊','💎'];
-function showSaleBurst(name, total, amount) {
+function showSaleBurst(name, total, amount, isReplay, replayIdx, replayTotal, fixedEmoji) {
   const burst = document.getElementById('sale-burst');
+  const replayBadge = document.getElementById('burst-replay-badge');
+  const msgEl = document.getElementById('burst-msg');
+  const counterEl = document.getElementById('burst-counter');
+
   document.getElementById('burst-name').textContent = name.split(' ').slice(0,2).join(' ');
   document.getElementById('burst-amount').textContent = total;
-  document.getElementById('burst-emoji').textContent = EMOJIS[Math.floor(Math.random()*EMOJIS.length)];
+  document.getElementById('burst-emoji').textContent = fixedEmoji || EMOJIS[Math.floor(Math.random()*EMOJIS.length)];
+
+  if (isReplay) {
+    replayBadge.style.display = 'block';
+    msgEl.textContent = '+' + amount + (amount === 1 ? ' VENTA' : ' VENTAS');
+    // Dot counter
+    if (replayTotal > 1) {
+      counterEl.innerHTML = Array.from({length: replayTotal}, (_,i) =>
+        `<div style="width:8px;height:8px;border-radius:50%;background:${i===replayIdx?'var(--accent)':'rgba(0,212,255,0.2)'};transition:background 0.3s"></div>`
+      ).join('');
+    }
+  } else {
+    replayBadge.style.display = 'none';
+    msgEl.textContent = 'NUEVA VENTA REGISTRADA';
+    counterEl.innerHTML = '';
+  }
 
   burst.classList.add('show');
-  spawnConfetti();
+  if (!isReplay) spawnConfetti();
 
-  setTimeout(() => burst.classList.remove('show'), 2800);
+  setTimeout(() => burst.classList.remove('show'), isReplay ? 3000 : 2800);
 }
 
 function spawnConfetti() {
@@ -574,7 +685,12 @@ function resetAsesor() {
 
 // ===== RENDER =====
 function getSorted() {
-  return [...state.asesores].sort((a,b) => b.ventas - a.ventas || a.name.localeCompare(b.name));
+  const ventasMap = getVentasByPeriod(currentPeriod);
+  return ASESORES.map(name => ({
+    name,
+    ventas: ventasMap[name] ? ventasMap[name].ventas : 0,
+    lastSale: ventasMap[name] ? ventasMap[name].lastSale : null
+  })).sort((a,b) => b.ventas - a.ventas || a.name.localeCompare(b.name));
 }
 
 function initials(name) {
@@ -593,7 +709,9 @@ function renderRanking() {
   const totalVentas = state.asesores.reduce((s,a)=>s+a.ventas,0);
   const activos = state.asesores.filter(a=>a.ventas>0).length;
   const lider = sorted[0];
+  const periodLabels = {total:'Total',month:'Este mes',week:'Esta semana',day:'Hoy'};
   document.getElementById('stat-total-ventas').textContent = totalVentas;
+  document.querySelector('[data-stat-period]') && (document.querySelector('[data-stat-period]').textContent = periodLabels[currentPeriod] || 'Total');
   document.getElementById('stat-asesores-act').textContent = activos;
   document.getElementById('stat-lider').textContent = lider && lider.ventas > 0 ? lider.name.split(' ')[0] : '—';
   document.getElementById('stat-promedio').textContent = activos > 0 ? Math.round(totalVentas/activos) : 0;
